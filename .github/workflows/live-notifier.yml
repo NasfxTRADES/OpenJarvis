@@ -1,0 +1,53 @@
+name: Live Notifier
+
+# Polls Discord voice state during the NY session and posts the NASFX live
+# promo when a host enters the live voice channel. Runs on GitHub's free
+# Actions minutes; no always-on server is needed.
+on:
+  schedule:
+    # 12:30 UTC every day, about 4:30-5:30 AM Pacific depending on DST.
+    - cron: "30 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never let two pollers run at once, so a reconnect cannot post twice.
+concurrency:
+  group: live-notifier
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    # Hard cap is 6 hours; the poll loop stops a little earlier on its own.
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: discord-live-notifier/package-lock.json
+
+      - name: Install dependencies
+        working-directory: discord-live-notifier
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        working-directory: discord-live-notifier
+        run: npm run build
+
+      - name: Poll Discord voice state
+        working-directory: discord-live-notifier
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          ANNOUNCEMENT_WEBHOOK_URL: ${{ secrets.ANNOUNCEMENT_WEBHOOK_URL }}
+          GUILD_ID: "1496548100142268557"
+          VOICE_CHANNEL_ID: "1520311207121391686"
+          HOST_USER_IDS: "1269855930418335805"
+          COOLDOWN_MINUTES: "10"
+          POLL_INTERVAL_SECONDS: "20"
+          MAX_RUNTIME_MINUTES: "345"
+        run: npm run poll

@@ -10,18 +10,28 @@ const BASE_ENV = {
 };
 
 describe("loadConfig", () => {
-  it("loads required values and defaults the cooldown to 10 minutes", () => {
+  it("loads required values and applies defaults", () => {
     const config = loadConfig(BASE_ENV);
     expect(config.guildId).toBe("123");
     expect(config.voiceChannelId).toBe("456");
     expect([...config.hostUserIds]).toEqual(["111", "222"]);
     expect(config.cooldownMinutes).toBe(10);
     expect(config.cooldownMs).toBe(600_000);
+    expect(config.pollIntervalSeconds).toBe(20);
+    expect(config.pollIntervalMs).toBe(20_000);
+    expect(config.maxRuntimeMinutes).toBe(345);
   });
 
-  it("reads a custom cooldown", () => {
-    const config = loadConfig({ ...BASE_ENV, COOLDOWN_MINUTES: "5" });
+  it("reads custom cooldown, poll interval and runtime", () => {
+    const config = loadConfig({
+      ...BASE_ENV,
+      COOLDOWN_MINUTES: "5",
+      POLL_INTERVAL_SECONDS: "15",
+      MAX_RUNTIME_MINUTES: "60",
+    });
     expect(config.cooldownMs).toBe(300_000);
+    expect(config.pollIntervalMs).toBe(15_000);
+    expect(config.maxRuntimeMs).toBe(3_600_000);
   });
 
   it("fails loudly when a required variable is missing", () => {

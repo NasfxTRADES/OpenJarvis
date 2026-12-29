@@ -6,6 +6,10 @@ export interface Config {
   announcementWebhookUrl: string;
   cooldownMinutes: number;
   cooldownMs: number;
+  pollIntervalSeconds: number;
+  pollIntervalMs: number;
+  maxRuntimeMinutes: number;
+  maxRuntimeMs: number;
 }
 
 const REQUIRED_VARS = [
@@ -17,6 +21,8 @@ const REQUIRED_VARS = [
 ] as const;
 
 const DEFAULT_COOLDOWN_MINUTES = 10;
+const DEFAULT_POLL_INTERVAL_SECONDS = 20;
+const DEFAULT_MAX_RUNTIME_MINUTES = 345;
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -29,6 +35,24 @@ function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name]?.trim();
   if (!value) {
     throw new ConfigError(`Missing required environment variable: ${name}`);
+  }
+  return value;
+}
+
+function numberEnv(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  defaultValue: number,
+  options: { min: number; allowZero?: boolean },
+): number {
+  const raw = env[name]?.trim();
+  const value = raw ? Number(raw) : defaultValue;
+  const tooSmall = options.allowZero ? value < options.min : value <= options.min;
+  if (!Number.isFinite(value) || tooSmall) {
+    const rule = options.allowZero
+      ? `${options.min} or more`
+      : `greater than ${options.min}`;
+    throw new ConfigError(`${name} must be a number (${rule})`);
   }
   return value;
 }
@@ -56,15 +80,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ConfigError("HOST_USER_IDS must contain at least one user ID");
   }
 
-  const rawCooldown = env.COOLDOWN_MINUTES?.trim();
-  const cooldownMinutes = rawCooldown
-    ? Number(rawCooldown)
-    : DEFAULT_COOLDOWN_MINUTES;
-  if (!Number.isFinite(cooldownMinutes) || cooldownMinutes < 0) {
-    throw new ConfigError(
-      "COOLDOWN_MINUTES must be a number of minutes (0 or more)",
-    );
-  }
+  const cooldownMinutes = numberEnv(
+    env,
+    "COOLDOWN_MINUTES",
+    DEFAULT_COOLDOWN_MINUTES,
+    { min: 0, allowZero: true },
+  );
+  const pollIntervalSeconds = numberEnv(
+    env,
+    "POLL_INTERVAL_SECONDS",
+    DEFAULT_POLL_INTERVAL_SECONDS,
+    { min: 0 },
+  );
+  const maxRuntimeMinutes = numberEnv(
+    env,
+    "MAX_RUNTIME_MINUTES",
+    DEFAULT_MAX_RUNTIME_MINUTES,
+    { min: 0 },
+  );
 
   try {
     const url = new URL(announcementWebhookUrl);
@@ -85,5 +118,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     announcementWebhookUrl,
     cooldownMinutes,
     cooldownMs: cooldownMinutes * 60_000,
+    pollIntervalSeconds,
+    pollIntervalMs: pollIntervalSeconds * 1000,
+    maxRuntimeMinutes,
+    maxRuntimeMs: maxRuntimeMinutes * 60_000,
   };
 }
