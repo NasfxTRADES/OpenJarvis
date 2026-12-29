@@ -10,6 +10,7 @@ export interface Config {
   pollIntervalMs: number;
   maxRuntimeMinutes: number;
   maxRuntimeMs: number;
+  stateFile: string;
 }
 
 const REQUIRED_VARS = [
@@ -23,6 +24,7 @@ const REQUIRED_VARS = [
 const DEFAULT_COOLDOWN_MINUTES = 10;
 const DEFAULT_POLL_INTERVAL_SECONDS = 20;
 const DEFAULT_MAX_RUNTIME_MINUTES = 345;
+const DEFAULT_STATE_FILE = ".state/live-notifier-state.json";
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -122,5 +124,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pollIntervalMs: pollIntervalSeconds * 1000,
     maxRuntimeMinutes,
     maxRuntimeMs: maxRuntimeMinutes * 60_000,
+    stateFile: env.STATE_FILE?.trim() || DEFAULT_STATE_FILE,
   };
 }

@@ -6,16 +6,20 @@ name: Live Notifier
 on:
   schedule:
     # 12:30 UTC every day, about 4:30-5:30 AM Pacific depending on DST.
+    # Covers 12:30-18:15 UTC (about 5h45m).
     - cron: "30 12 * * *"
+    # Second run takes over at 18:15 UTC and covers until about 23:00 UTC
+    # (4:00 PM Pacific), so the full NY session is covered.
+    - cron: "15 18 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Never let two pollers run at once, so a reconnect cannot post twice.
+# A new run replaces the old one, so two pollers never run at the same time.
 concurrency:
   group: live-notifier
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   notify:
@@ -39,7 +43,18 @@ jobs:
         working-directory: discord-live-notifier
         run: npm run build
 
+      # Restore the last post time and last seen channel so the cooldown and
+      # "already in channel" state survive across runs.
+      - name: Restore poller state
+        uses: actions/cache/restore@v6
+        with:
+          path: discord-live-notifier/.state/live-notifier-state.json
+          key: live-notifier-state
+          restore-keys: |
+            live-notifier-state-
+
       - name: Poll Discord voice state
+        id: poll
         working-directory: discord-live-notifier
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
@@ -49,5 +64,16 @@ jobs:
           HOST_USER_IDS: "1269855930418335805"
           COOLDOWN_MINUTES: "10"
           POLL_INTERVAL_SECONDS: "20"
-          MAX_RUNTIME_MINUTES: "345"
+          STATE_FILE: ".state/live-notifier-state.json"
+          # First scheduled run: 345 min (12:30-18:15 UTC).
+          # Second scheduled run: 285 min (18:15-23:00 UTC).
+          # Manual runs: 345 min.
+          MAX_RUNTIME_MINUTES: ${{ github.event.schedule == '15 18 * * *' && '285' || '345' }}
         run: npm run poll
+
+      - name: Save poller state
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: discord-live-notifier/.state/live-notifier-state.json
+          key: live-notifier-state-${{ github.run_id }}-${{ github.run_attempt }}

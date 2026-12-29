@@ -1,3 +1,9 @@
+import {
+  emptyState,
+  type HostState,
+  type NotifierState,
+} from "./state.js";
+
 export interface PollerLogger {
   info(message: string): void;
 }
@@ -17,6 +23,8 @@ export interface LivePollerOptions {
   hostUserIds: Iterable<string>;
   cooldownMs: number;
   logger?: PollerLogger;
+  /** State from an earlier run, so the cooldown and last channel carry over. */
+  state?: NotifierState;
 }
 
 /**
@@ -36,6 +44,29 @@ export class LivePoller {
     this.hostUserIds = new Set(options.hostUserIds);
     this.cooldownMs = options.cooldownMs;
     this.logger = options.logger ?? console;
+
+    const state = options.state ?? emptyState();
+    for (const [userId, host] of Object.entries(state.hosts)) {
+      this.lastChannelByUser.set(userId, host.lastChannelId);
+      if (host.lastPostedAt !== undefined) {
+        this.lastPostedAt.set(userId, host.lastPostedAt);
+      }
+    }
+  }
+
+  exportState(): NotifierState {
+    const hosts: Record<string, HostState> = {};
+    for (const userId of this.hostUserIds) {
+      const host: HostState = {
+        lastChannelId: this.lastChannelByUser.get(userId) ?? null,
+      };
+      const lastPostedAt = this.lastPostedAt.get(userId);
+      if (lastPostedAt !== undefined) {
+        host.lastPostedAt = lastPostedAt;
+      }
+      hosts[userId] = host;
+    }
+    return { version: 1, hosts };
   }
 
   handlePoll(
