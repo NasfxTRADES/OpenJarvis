@@ -20,6 +20,8 @@ describe("loadConfig", () => {
     expect(config.pollIntervalSeconds).toBe(20);
     expect(config.pollIntervalMs).toBe(20_000);
     expect(config.maxRuntimeMinutes).toBe(345);
+    expect(config.sessionStartUtcMinutes).toBe(720);
+    expect(config.sessionEndUtcMinutes).toBe(1395);
   });
 
   it("reads custom cooldown, poll interval and runtime", () => {
@@ -43,6 +45,22 @@ describe("loadConfig", () => {
   it("rejects a non-https webhook URL", () => {
     expect(() =>
       loadConfig({ ...BASE_ENV, ANNOUNCEMENT_WEBHOOK_URL: "http://example.com" }),
+    ).toThrow(ConfigError);
+  });
+
+  it("reads the session window and rejects a bad one", () => {
+    const config = loadConfig({
+      ...BASE_ENV,
+      SESSION_START_UTC: "12:30",
+      SESSION_END_UTC: "23:00",
+    });
+    expect(config.sessionStartUtcMinutes).toBe(750);
+    expect(config.sessionEndUtcMinutes).toBe(1380);
+    expect(() =>
+      loadConfig({ ...BASE_ENV, SESSION_START_UTC: "23:30", SESSION_END_UTC: "23:00" }),
+    ).toThrow(ConfigError);
+    expect(() =>
+      loadConfig({ ...BASE_ENV, SESSION_END_UTC: "late" }),
     ).toThrow(ConfigError);
   });
 });

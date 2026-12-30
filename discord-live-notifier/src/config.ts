@@ -1,3 +1,5 @@
+import { parseClockMinutes } from "./session.js";
+
 export interface Config {
   discordBotToken: string;
   guildId: string;
@@ -10,6 +12,8 @@ export interface Config {
   pollIntervalMs: number;
   maxRuntimeMinutes: number;
   maxRuntimeMs: number;
+  sessionStartUtcMinutes: number;
+  sessionEndUtcMinutes: number;
   stateFile: string;
 }
 
@@ -24,6 +28,8 @@ const REQUIRED_VARS = [
 const DEFAULT_COOLDOWN_MINUTES = 10;
 const DEFAULT_POLL_INTERVAL_SECONDS = 20;
 const DEFAULT_MAX_RUNTIME_MINUTES = 345;
+const DEFAULT_SESSION_START_UTC = "12:00";
+const DEFAULT_SESSION_END_UTC = "23:15";
 const DEFAULT_STATE_FILE = ".state/live-notifier-state.json";
 
 export class ConfigError extends Error {
@@ -57,6 +63,26 @@ function numberEnv(
     throw new ConfigError(`${name} must be a number (${rule})`);
   }
   return value;
+}
+
+function clockEnv(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  defaultValue: string,
+): number {
+  const raw = env[name]?.trim();
+  if (!raw) {
+    const minutes = parseClockMinutes(defaultValue);
+    if (minutes === null) {
+      throw new ConfigError(`Invalid default for ${name}: ${defaultValue}`);
+    }
+    return minutes;
+  }
+  const minutes = parseClockMinutes(raw);
+  if (minutes === null) {
+    throw new ConfigError(`${name} must be a UTC time like 12:00`);
+  }
+  return minutes;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -100,6 +126,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     DEFAULT_MAX_RUNTIME_MINUTES,
     { min: 0 },
   );
+  const sessionStartUtcMinutes = clockEnv(
+    env,
+    "SESSION_START_UTC",
+    DEFAULT_SESSION_START_UTC,
+  );
+  const sessionEndUtcMinutes = clockEnv(
+    env,
+    "SESSION_END_UTC",
+    DEFAULT_SESSION_END_UTC,
+  );
+  if (sessionEndUtcMinutes <= sessionStartUtcMinutes) {
+    throw new ConfigError(
+      "SESSION_END_UTC must be later than SESSION_START_UTC on the same UTC day",
+    );
+  }
 
   try {
     const url = new URL(announcementWebhookUrl);
@@ -124,6 +165,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pollIntervalMs: pollIntervalSeconds * 1000,
     maxRuntimeMinutes,
     maxRuntimeMs: maxRuntimeMinutes * 60_000,
+    sessionStartUtcMinutes,
+    sessionEndUtcMinutes,
     stateFile: env.STATE_FILE?.trim() || DEFAULT_STATE_FILE,
   };
 }

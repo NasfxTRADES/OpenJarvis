@@ -5,21 +5,22 @@ name: Live Notifier
 # Actions minutes; no always-on server is needed.
 on:
   schedule:
-    # 12:30 UTC every day, about 4:30-5:30 AM Pacific depending on DST.
-    # Covers 12:30-18:15 UTC (about 5h45m).
-    - cron: "30 12 * * *"
-    # Second run takes over at 18:15 UTC and covers until about 23:00 UTC
-    # (4:00 PM Pacific), so the full NY session is covered.
-    - cron: "15 18 * * *"
+    # GitHub's scheduler can fire a cron hours late, or not at all. So the
+    # crons run every 10 minutes across the whole session window (12:05 to
+    # 23:55 UTC). The first run that starts inside the session polls until
+    # the session ends; every other run exits at once.
+    - cron: "5,15,25,35,45,55 12-23 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A new run replaces the old one, so two pollers never run at the same time.
+# Only one poller runs at a time. A new run waits in the queue and never
+# cancels the run that is already polling, so the daily job keeps going.
+# Any older waiting run is dropped by GitHub, which is harmless.
 concurrency:
   group: live-notifier
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   notify:
@@ -65,14 +66,17 @@ jobs:
           COOLDOWN_MINUTES: "10"
           POLL_INTERVAL_SECONDS: "20"
           STATE_FILE: ".state/live-notifier-state.json"
-          # First scheduled run: 345 min (12:30-18:15 UTC).
-          # Second scheduled run: 285 min (18:15-23:00 UTC).
-          # Manual runs: 345 min.
-          MAX_RUNTIME_MINUTES: ${{ github.event.schedule == '15 18 * * *' && '285' || '345' }}
+          # Session window in UTC. A run exits at once when it starts outside
+          # the window, and it stops at the window end.
+          SESSION_START_UTC: "12:00"
+          SESSION_END_UTC: "23:15"
+          # Safety cap below GitHub's 6-hour job limit. If one run hits the
+          # cap, the next waiting cron run takes over and polls to the end.
+          MAX_RUNTIME_MINUTES: "345"
         run: npm run poll
 
       - name: Save poller state
-        if: always()
+        if: always() && hashFiles('discord-live-notifier/.state/live-notifier-state.json') != ''
         uses: actions/cache/save@v6
         with:
           path: discord-live-notifier/.state/live-notifier-state.json

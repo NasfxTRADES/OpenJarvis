@@ -1,6 +1,7 @@
 import { ConfigError, loadConfig } from "./config.js";
 import { postLiveAnnouncement } from "./notifier.js";
 import { LivePoller, fetchVoiceChannelId } from "./poller.js";
+import { sessionBoundsUtc } from "./session.js";
 import { loadState, saveState } from "./state.js";
 
 function sleep(ms: number): Promise<void> {
@@ -44,12 +45,36 @@ async function main(): Promise<void> {
     }
   };
 
+  // GitHub's cron can fire hours late or not at all, so each run works from
+  // the UTC session on its own clock, not from the time it was scheduled.
   const startedAt = Date.now();
-  const stopAt = startedAt + config.maxRuntimeMs;
+  const { startMs, endMs } = sessionBoundsUtc(
+    startedAt,
+    config.sessionStartUtcMinutes,
+    config.sessionEndUtcMinutes,
+  );
+  if (startedAt < startMs) {
+    console.log(
+      `[session] ${new Date(startedAt).toISOString()} is before the session start ` +
+        `${new Date(startMs).toISOString()}; exiting. A later scheduled run covers the session.`,
+    );
+    return;
+  }
+  if (startedAt >= endMs) {
+    console.log(
+      `[session] ${new Date(startedAt).toISOString()} is at or after the session end ` +
+        `${new Date(endMs).toISOString()}; exiting.`,
+    );
+    return;
+  }
+
+  const stopAt = Math.min(startedAt + config.maxRuntimeMs, endMs);
+  const stopReason = stopAt === endMs ? "session end" : "max runtime";
   console.log(
-    `[startup] polling guild ${config.guildId}, channel ${config.voiceChannelId}, ` +
-      `${config.hostUserIds.size} host(s) every ${config.pollIntervalSeconds}s ` +
-      `for at most ${config.maxRuntimeMinutes} minute(s); cooldown ${config.cooldownMinutes} minute(s); ` +
+    `[startup] ${new Date(startedAt).toISOString()}: polling guild ${config.guildId}, ` +
+      `channel ${config.voiceChannelId}, ${config.hostUserIds.size} host(s) every ` +
+      `${config.pollIntervalSeconds}s until ${new Date(stopAt).toISOString()} ` +
+      `(${stopReason}); cooldown ${config.cooldownMinutes} minute(s); ` +
       `state file ${config.stateFile}`,
   );
 
@@ -97,7 +122,7 @@ async function main(): Promise<void> {
   }
 
   persistIfChanged();
-  console.log(`[poll] session finished after ${pollCount} poll(s)`);
+  console.log(`[poll] session finished after ${pollCount} poll(s) (${stopReason})`);
 }
 
 main().catch((error) => {
