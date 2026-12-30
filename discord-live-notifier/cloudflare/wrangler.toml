@@ -1,0 +1,29 @@
+# Free Cloudflare Worker + Durable Object for the NASFX live notifier.
+# Deploy from discord-live-notifier/:
+#   npx wrangler deploy --config cloudflare/wrangler.toml
+# Secrets (set once, never in the repo):
+#   npx wrangler secret put DISCORD_BOT_TOKEN --config cloudflare/wrangler.toml
+#   npx wrangler secret put ANNOUNCEMENT_WEBHOOK_URL --config cloudflare/wrangler.toml
+name = "nasfx-live-notifier"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[durable_objects]
+bindings = [{ name = "NOTIFIER", class_name = "Notifier" }]
+
+# The free plan uses SQLite-backed Durable Objects.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Notifier"]
+
+# Every minute: watchdog that reconnects the gateway if needed and does a
+# REST voice-state check as a backup for missed gateway events.
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+GUILD_ID = "1496548100142268557"
+VOICE_CHANNEL_ID = "1520311207121391686"
+HOST_USER_IDS = "1269855930418335805"
+COOLDOWN_MINUTES = "10"

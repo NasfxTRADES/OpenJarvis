@@ -9,14 +9,18 @@
     "start": "node dist/poll.js",
     "poll": "node dist/poll.js",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:worker": "tsc -p cloudflare/tsconfig.json",
+    "deploy:worker": "wrangler deploy --config cloudflare/wrangler.toml"
   },
   "engines": {
     "node": ">=20"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261227.1",
     "@types/node": "^22.10.2",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vitest": "^2.1.8",
+    "wrangler": "^4.177.0"
   }
 }

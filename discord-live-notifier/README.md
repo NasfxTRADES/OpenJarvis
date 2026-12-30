@@ -2,9 +2,11 @@
 
 Posts Roman's "NASFX is live" promo when he enters the live trading voice channel in the Discord server "The Domain / NASFX". It replaces the timed 6:20 and 6:25 AM posts.
 
-It runs for free on GitHub Actions. A scheduled run every 10 minutes starts a poller during the NY session, and the poller covers from 12:00 UTC to 23:15 UTC. Each job stays under GitHub's 6-hour limit and then stops. No Render worker and no paid server are needed.
+The primary notifier is a **Cloudflare Worker** (free plan, no credit card) on `discord-live-notifier/cloudflare/`. It keeps a Discord gateway connection open. When Roman joins the stage channel, Discord sends a `VOICE_STATE_UPDATE` event and the Worker posts the promo within seconds. A cron every minute acts as a watchdog: it reconnects the gateway if needed and checks Roman's voice state through the REST API as a backup for missed events.
 
-When the host enters the live channel, the job posts this exact message to a Discord webhook with the username **ATLAS**:
+The old GitHub Actions poller is kept as a **manual fallback only** (`.github/workflows/live-notifier.yml`, started by hand). Its cron schedule is removed, so the two notifiers cannot double-post. GitHub's cron on free runners fires hours late or not at all, and GitHub Actions can be degraded, so it is not the main path.
+
+When the host enters the live channel, the notifier posts this exact message to a Discord webhook with the username **ATLAS**:
 
 ```
 @everyone
@@ -15,27 +17,45 @@ Live analysis & trade execution.
 https://discord.gg/K66fZxwfz
 ```
 
-## How it works
+## How the Cloudflare Worker works
 
-- The workflow is `.github/workflows/live-notifier.yml` at the repo root.
-- The cron `5,15,25,35,45,55 12-23 * * *` starts a run every 10 minutes from 12:05 to 23:55 UTC. GitHub's scheduler can fire a cron hours late or not at all, so many tries are used instead of two fixed times.
-- A run works from the UTC clock, not from its scheduled time. A run that starts outside the session window (12:00-23:15 UTC) exits at once. A run that starts late inside the window still polls until the session ends.
-- The concurrency group `live-notifier` with `cancel-in-progress: false` lets only one poller run at a time. A new run waits in the queue and never cancels the run that is already polling. GitHub drops older waiting runs, which is harmless.
-- If a poller reaches the 345-minute cap before the session ends, the waiting run starts and polls to the session end, so the relay has no gap.
-- `workflow_dispatch` lets it be started by hand. If a run is already polling, the manual run waits until that run ends. To start at once, cancel the active run first; the waiting run then starts.
-- The job polls `GET https://discord.com/api/v10/guilds/{guild}/voice-states/{user}` with the bot token every 20 seconds for the configured host IDs.
-- Discord answers `404 Unknown Voice State` when the user is not in voice. The bot treats 404 as "not in a voice channel".
-- The bot posts only when the host enters the live channel (`VOICE_CHANNEL_ID`). It ignores other channels.
-- A per-host cooldown (`COOLDOWN_MINUTES`, default `10`) stops a second post when the host leaves and rejoins inside 10 minutes, so a reconnect does not spam the channel.
-- The state file (last post time and last seen channel per host) is saved with the GitHub Actions cache using `actions/cache/restore` and `actions/cache/save`. The cooldown and the "already in channel" check carry over between runs, so a relay run or a manual re-run does not post again while the host is still in the channel. If the cache is missing, the bot behaves as before.
-- Only the configured `HOST_USER_IDS` are polled, so other members and bots are ignored.
-- The poll loop stops at the session end (23:15 UTC), at `MAX_RUNTIME_MINUTES` (345), or at GitHub's 6-hour job limit (`timeout-minutes: 360` as a hard cap), whichever comes first. It checks the host's voice state every 20 seconds until then.
-- Logs show `[trigger]`, `[skip:<reason>]`, `[leave]` and `[webhook]` lines.
-- The bot fails loudly at startup if a required environment variable is missing.
+- `cloudflare/src/gateway.ts` holds the Discord gateway logic: identify with only the `GUILDS` intent (no privileged intents), heartbeat, resume, and `VOICE_STATE_UPDATE` filtering by guild, host ID and live channel ID.
+- `cloudflare/src/index.ts` holds the Worker and the Durable Object `Notifier`. The object owns one WebSocket to Discord, reconnects with backoff, and keeps state (last channel and last post time per host) in Durable Object storage. The state survives restarts, so a reconnect while Roman is still in the stage does not post again.
+- The Worker cron `* * * * *` (every minute) calls `/check` on the Durable Object. `/check` reconnects the gateway if it is down and does a REST check of the host's voice state with `GET /guilds/{guild}/voice-states/{user}`. Discord answers `404 Unknown Voice State` when the user is not in voice. This catches a missed event within one minute.
+- The 10-minute per-host cooldown (`COOLDOWN_MINUTES`) stops a second post when Roman leaves and rejoins quickly. If a webhook post fails after three tries, the post record is cleared and the next check retries.
+- Only the configured `HOST_USER_IDS` are checked, so other members and bots are ignored. Other voice channels are ignored too.
+- The Worker returns a status JSON on its URL (for example `https://nasfx-live-notifier.<your-subdomain>.workers.dev`): `gatewayConnected`, `gatewayReady`, `hosts`, `lastError` and the saved state. Open it in a browser to check that the bot is online.
+- Limits: the free Cloudflare plan gives 100,000 Worker requests per day and Durable Object duration on SQLite-backed objects. One connection uses about 1,440 watchdog requests and about 11,000 GB-seconds per day, inside the free allowance. No card is needed.
+
+## Setup (one time)
+
+1. Create a free Cloudflare account at `https://dash.cloudflare.com/sign-up` (no card).
+2. Open **My Profile → API Tokens → Create Token**, use the **Edit Cloudflare Workers** template, and copy the token.
+3. Copy your **Account ID** from **Workers & Pages**.
+4. In GitHub, open the `NasfxTRADES/OpenJarvis` repo and go to **Settings → Secrets and variables → Actions**. Add these repo secrets:
+   - `CLOUDFLARE_API_TOKEN` — the token from step 2.
+   - `CLOUDFLARE_ACCOUNT_ID` — the account ID from step 3.
+   - `DISCORD_BOT_TOKEN` — bot token for DOMAIN GUARDIAN.
+   - `ANNOUNCEMENT_WEBHOOK_URL` — the Discord webhook URL (must be https).
+5. Go to **Actions → Deploy Live Notifier Worker → Run workflow**. The workflow deploys the Worker, sets the two Discord secrets on it, and prints the Worker URL (`https://nasfx-live-notifier.<your-subdomain>.workers.dev`). The cron trigger starts on its own.
+6. Open the Worker URL. You should see `"ok": true`, `"gatewayConnected": true` and `"gatewayReady": true`. If a secret is missing, the page names it.
+
+If GitHub Actions is down, deploy from a computer instead:
+
+```bash
+cd discord-live-notifier
+npm ci
+npx wrangler login
+npx wrangler deploy --config cloudflare/wrangler.toml
+npx wrangler secret put DISCORD_BOT_TOKEN --config cloudflare/wrangler.toml
+npx wrangler secret put ANNOUNCEMENT_WEBHOOK_URL --config cloudflare/wrangler.toml
+```
+
+The bot needs **View Channels** in the guild. No privileged gateway intent is needed. Make sure the webhook can mention `@everyone` in the announcement channel.
 
 ## Settings
 
-The workflow sets these plain values (not secrets) in `.github/workflows/live-notifier.yml`:
+`cloudflare/wrangler.toml` sets these plain values (not secrets):
 
 | Variable | Value |
 | --- | --- |
@@ -43,40 +63,14 @@ The workflow sets these plain values (not secrets) in `.github/workflows/live-no
 | `VOICE_CHANNEL_ID` | `1520311207121391686` |
 | `HOST_USER_IDS` | `1269855930418335805` |
 | `COOLDOWN_MINUTES` | `10` |
-| `POLL_INTERVAL_SECONDS` | `20` |
-| `SESSION_START_UTC` | `12:00` (runs before this time exit at once) |
-| `SESSION_END_UTC` | `23:15` (runs stop polling at this time) |
-| `MAX_RUNTIME_MINUTES` | `345` (safety cap below GitHub's 6-hour limit) |
-| `STATE_FILE` | `.state/live-notifier-state.json` (saved through the Actions cache) |
 
-These two values must be GitHub repo secrets. Never put them in the repo:
+Worker secrets: `DISCORD_BOT_TOKEN` and `ANNOUNCEMENT_WEBHOOK_URL`. Never put them in the repo.
 
-| Secret | Description |
-| --- | --- |
-| `DISCORD_BOT_TOKEN` | Bot token for DOMAIN GUARDIAN. |
-| `ANNOUNCEMENT_WEBHOOK_URL` | Discord webhook URL that receives the post. Must be https. |
+## Manual fallback (GitHub Actions poller)
 
-## Setup
+If the Worker is down, open **Actions → Live Notifier (manual fallback) → Run workflow**. It polls every 20 seconds from 12:00 to 23:15 UTC (or for 345 minutes, whichever comes first) and exits at once outside that session window. It uses the same message, host filter, cooldown and state logic. It has no schedule.
 
-### 1. Add the two repo secrets
-
-In GitHub, open the `NasfxTRADES/OpenJarvis` repo:
-
-1. Go to **Settings → Secrets and variables → Actions**.
-2. Click **New repository secret**.
-3. Add `DISCORD_BOT_TOKEN` with the bot token.
-4. Add `ANNOUNCEMENT_WEBHOOK_URL` with the webhook URL.
-
-The bot needs the **View Channels** permission in the guild. In the Discord Developer Portal, enable **Server Members Intent** if you want it; the poller does not need gateway intents.
-
-### 2. Start it
-
-- Automatic: the workflow tries every 10 minutes from 12:05 to 23:55 UTC. The first run that starts inside the session covers the session.
-- Manual: open **Actions → Live Notifier → Run workflow**. If no run is polling, it starts at once and polls to the session end or 345 minutes, whichever is first.
-
-Make sure the webhook can mention `@everyone` in the announcement channel.
-
-### 3. Run locally (optional)
+Run it locally (optional):
 
 ```bash
 cp .env.example .env
@@ -86,12 +80,11 @@ npm run build
 npm run poll
 ```
 
-The poller refuses to start when a required variable is missing.
-
 ## Tests
 
 ```bash
 npm test
+npm run typecheck:worker
 ```
 
-The tests cover: 404 means not live, host in the live channel posts, host staying in the channel does not post again, other channels are ignored, reconnect inside the cooldown does not post, return after the cooldown posts, non-host users are ignored, saved state keeps the cooldown and in-channel check across runs, missing state behaves as before, the session window UTC math, and the exact message and ATLAS webhook payload.
+The tests cover: 404 means not live, host in the live channel posts, host staying in the channel does not post again, other channels are ignored, reconnect inside the cooldown does not post, return after the cooldown posts, non-host users are ignored, saved state keeps the cooldown and in-channel check across runs, missing state behaves as before, failed webhook posts retry on the next check, the session window UTC math, the exact message and ATLAS webhook payload, the gateway identify/resume/heartbeat/reconnect flow, and `VOICE_STATE_UPDATE` handling.

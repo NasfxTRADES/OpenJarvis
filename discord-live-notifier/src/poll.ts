@@ -103,6 +103,8 @@ async function main(): Promise<void> {
               `[webhook] failed to post live announcement for host ${decision.userId}:`,
               error,
             );
+            poller.markPostFailed(decision.userId);
+            persistIfChanged();
           }
         }
       } catch (error) {

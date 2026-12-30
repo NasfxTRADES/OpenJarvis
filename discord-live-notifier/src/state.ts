@@ -1,22 +1,16 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import {
+  emptyState,
+  type HostState,
+  type NotifierState,
+} from "./model.js";
 
-export interface HostState {
-  lastChannelId: string | null;
-  lastPostedAt?: number;
-}
-
-export interface NotifierState {
-  version: 1;
-  hosts: Record<string, HostState>;
-}
+export { emptyState } from "./model.js";
+export type { HostState, NotifierState } from "./model.js";
 
 export interface StateLogger {
   info(message: string): void;
-}
-
-export function emptyState(): NotifierState {
-  return { version: 1, hosts: {} };
 }
 
 function isHostState(value: unknown): value is HostState {

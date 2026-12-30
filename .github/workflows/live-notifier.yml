@@ -1,23 +1,20 @@
-name: Live Notifier
+name: Live Notifier (manual fallback)
 
-# Polls Discord voice state during the NY session and posts the NASFX live
-# promo when a host enters the live voice channel. Runs on GitHub's free
-# Actions minutes; no always-on server is needed.
+# Manual fallback only. The primary notifier is the Cloudflare Worker
+# (discord-live-notifier/cloudflare), which holds a Discord gateway
+# connection and posts within seconds when the host starts the stage.
+#
+# GitHub's cron scheduler on free runners fires hours late or not at all,
+# and GitHub Actions can be degraded. So the schedule is removed to stop
+# double posts. Run this by hand only if the Cloudflare Worker is down.
 on:
-  schedule:
-    # GitHub's scheduler can fire a cron hours late, or not at all. So the
-    # crons run every 10 minutes across the whole session window (12:05 to
-    # 23:55 UTC). The first run that starts inside the session polls until
-    # the session ends; every other run exits at once.
-    - cron: "5,15,25,35,45,55 12-23 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 # Only one poller runs at a time. A new run waits in the queue and never
-# cancels the run that is already polling, so the daily job keeps going.
-# Any older waiting run is dropped by GitHub, which is harmless.
+# cancels the run that is already polling.
 concurrency:
   group: live-notifier
   cancel-in-progress: false
@@ -70,8 +67,7 @@ jobs:
           # the window, and it stops at the window end.
           SESSION_START_UTC: "12:00"
           SESSION_END_UTC: "23:15"
-          # Safety cap below GitHub's 6-hour job limit. If one run hits the
-          # cap, the next waiting cron run takes over and polls to the end.
+          # Safety cap below GitHub's 6-hour job limit.
           MAX_RUNTIME_MINUTES: "345"
         run: npm run poll
 

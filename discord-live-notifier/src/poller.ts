@@ -2,7 +2,7 @@ import {
   emptyState,
   type HostState,
   type NotifierState,
-} from "./state.js";
+} from "./model.js";
 
 export interface PollerLogger {
   info(message: string): void;
@@ -116,6 +116,21 @@ export class LivePoller {
       `[trigger] host ${userId} entered live channel ${this.voiceChannelId}; posting live announcement`,
     );
     return { action: "post", userId };
+  }
+
+  /**
+   * Clears the post record after a failed webhook post, so the next poll
+   * sees the host in the live channel again and retries the post.
+   */
+  markPostFailed(userId: string): void {
+    if (!this.hostUserIds.has(userId)) {
+      return;
+    }
+    this.lastPostedAt.delete(userId);
+    this.lastChannelByUser.set(userId, null);
+    this.logger.info(
+      `[webhook] cleared post state for host ${userId} so a later poll retries`,
+    );
   }
 }
 
